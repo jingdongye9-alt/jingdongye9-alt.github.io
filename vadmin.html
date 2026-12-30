@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>一人一码 · 客户链接生成器</title>
+<style>
+body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;background:#f4f6f5;margin:0;color:#222}
+.wrap{max-width:720px;margin:0 auto;padding:20px 14px 40px}
+h1{font-size:20px;color:#0f5c3f;margin:8px 0 4px}
+.sub{font-size:13px;color:#667;margin-bottom:16px;line-height:1.6}
+.card{background:#fff;border-radius:12px;padding:16px;margin-bottom:12px;box-shadow:0 2px 10px rgba(0,0,0,.05)}
+.person{display:flex;align-items:center;justify-content:space-between;gap:10px;border-top:1px dashed #e6ece9;padding:12px 0;flex-wrap:wrap}
+.person.first{border-top:none}
+.pmeta{font-size:14px;line-height:1.6;flex:1;min-width:180px}
+button{background:#0f5c3f;color:#fff;border:none;border-radius:8px;padding:10px 16px;font-size:14px;cursor:pointer}
+button.ghost{background:#eef4f1;color:#0f5c3f}
+input{padding:10px;border:1px solid #ccd;border-radius:8px;font-size:15px;width:68%;max-width:280px}
+.err{color:#c0392b;font-size:14px;line-height:1.7}
+.linktxt{font-size:11px;color:#999;word-break:break-all;margin-top:4px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>约青博 · 一人一码链接生成器</h1>
+<div class="sub">每个链接只对应一位参观人的专属二维码。点「复制此人的链接」单独发给对应的客户，客户在普通浏览器里打开就能看到实时二维码。</div>
+<div class="card" id="loginBox" style="display:none">
+  <div>请输入云端管理密码（与原来的门票云端监测网页密码相同）：</div>
+  <div style="margin-top:10px"><input type="password" id="pwd" placeholder="输入密码"> <button onclick="doLogin()">登录</button></div>
+  <div class="err" id="loginErr"></div>
+</div>
+<div id="listBox"><div class="card">正在加载…</div></div>
+</div>
+<script>
+var API = 'https://ticket-monitor-qdrfantjot.cn-hangzhou.fcapp.run';
+function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+function tok(){ try { return sessionStorage.getItem('qz_admtok') || ''; } catch(e) { return ''; } }
+
+function loadLinks(){
+  var t = tok();
+  if (!t) { showLogin(''); return; }
+  fetch(API + '/api/voucher_links?_=' + Date.now(), { headers: { 'X-Auth-Token': t } })
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      if (j.needLogin) { try { sessionStorage.removeItem('qz_admtok'); } catch(e) {} showLogin('登录已失效，请重新输入密码'); return; }
+      document.getElementById('loginBox').style.display = 'none';
+      var html = '';
+      if (!j.ok) {
+        html = '<div class="card"><div class="err">' + esc(j.msg || '加载失败') + '</div><div style="margin-top:10px;font-size:13px;color:#666">若提示登录凭证失效：请在电脑微信手动点开一次「约青博」小程序，本机同步脚本会自动把新凭证推上云端（也可在电脑上运行 D:\\豆包工具\\青博Token同步\\sync_qz_token.py 立即推送），然后点下方刷新。</div></div>';
+      } else if (!j.people || !j.people.length) {
+        html = '<div class="card">当前没有「待使用」状态的预约订单。</div>';
+      } else {
+        var groups = {};
+        j.people.forEach(function(p){ var k = p.date + '|' + p.sessionTime; (groups[k] = groups[k] || []).push(p); });
+        Object.keys(groups).sort().forEach(function(k){
+          var arr = groups[k];
+          html += '<div class="card"><div style="font-weight:700;color:#0f5c3f;margin-bottom:6px">' + esc(arr[0].date) + ' ' + esc(arr[0].sessionTime) + '（' + arr.length + '人）</div>';
+          arr.forEach(function(p, idx){
+            var link = location.origin + '/qz.html?t=' + encodeURIComponent(p.vt);
+            p._finalLink = link;
+            html += '<div class="person' + (idx===0?' first':'') + '"><div class="pmeta"><div>第 <b>' + p.seq + '</b> 位 · <b>' + esc(p.name) + '</b></div><div style="color:#667;font-size:13px">' + esc(p.idCard) + '</div><div class="linktxt">' + esc(link) + '</div></div><div><button data-link="' + esc(link) + '" class="cpbtn">复制此人的链接</button></div></div>';
+          });
+          html += '</div>';
+        });
+      }
+      html += '<div style="text-align:center;margin-top:10px"><button class="ghost" onclick="loadLinks()">刷新列表</button></div>';
+      document.getElementById('listBox').innerHTML = html;
+      var btns = document.querySelectorAll('.cpbtn');
+      for (var i=0; i<btns.length; i++) {
+        btns[i].onclick = function(){
+          var link = this.getAttribute('data-link'), btn = this;
+          function ok(){ var old = btn.textContent; btn.textContent = '已复制 ✓'; setTimeout(function(){ btn.textContent = old; }, 1500); }
+          if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(link).then(ok); }
+          else { var ta = document.createElement('textarea'); ta.value = link; document.body.appendChild(ta); ta.select(); document.execCommand('copy'); document.body.removeChild(ta); ok(); }
+        };
+      }
+    })
+    .catch(function(){ document.getElementById('listBox').innerHTML = '<div class="card err">网络连接失败，请检查网络后点刷新。</div>'; });
+}
+function showLogin(msg){
+  document.getElementById('loginBox').style.display = 'block';
+  document.getElementById('loginErr').textContent = msg || '';
+  document.getElementById('listBox').innerHTML = '';
+}
+function doLogin(){
+  var p = document.getElementById('pwd').value;
+  fetch(API + '/login', { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ pwd: p }) })
+    .then(function(r){ return r.json(); })
+    .then(function(j){
+      if (j.ok) { try { sessionStorage.setItem('qz_admtok', j.token); } catch(e) {} loadLinks(); }
+      else document.getElementById('loginErr').textContent = '密码错误';
+    });
+}
+loadLinks();
+</script>
+</body>
+</html>
