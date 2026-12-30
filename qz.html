@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="format-detection" content="telephone=no">
+<title>青州博物馆 · 入场凭证</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:linear-gradient(180deg,#0f5c3f 0%,#0f5c3f 165px,#f3f5f4 165px);font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;color:#1f2d27;min-height:100vh}
+.wrap{max-width:440px;margin:0 auto;padding:22px 16px 36px}
+.head{color:#fff;text-align:center;margin-bottom:18px}
+.head h1{font-size:20px;margin:0 0 6px;letter-spacing:1px}
+.head p{margin:0;font-size:13px;opacity:.88}
+.card{background:#fff;border-radius:16px;box-shadow:0 6px 24px rgba(15,60,40,.10);padding:20px 18px;text-align:center}
+.tag{display:inline-block;padding:4px 12px;border-radius:999px;font-size:13px;font-weight:600;background:#e8f5ee;color:#0f5c3f;margin-bottom:12px}
+.tag.bad{background:#fdecec;color:#c0392b}
+.info{text-align:left;background:#f7f9f8;border-radius:10px;padding:12px 14px;font-size:14px;line-height:1.85;margin-bottom:14px}
+.info b{color:#0f5c3f}
+.qrbox{position:relative;width:min(78vw,290px);height:min(78vw,290px);margin:6px auto 10px;display:flex;align-items:center;justify-content:center;background:#fff;border:1px solid #eef2f0;border-radius:12px;overflow:hidden}
+.qrbox img{width:100%;height:100%;object-fit:contain;image-rendering:pixelated}
+.qrbox .mask{position:absolute;inset:0;background:rgba(255,255,255,.93);display:flex;align-items:center;justify-content:center;color:#0f5c3f;font-weight:600;font-size:15px}
+.cd{font-size:26px;font-weight:700;color:#0f5c3f;font-variant-numeric:tabular-nums;letter-spacing:1px;margin:6px 0}
+.cd small{font-size:13px;font-weight:400;color:#667;margin-left:4px}
+.warn{font-size:13px;color:#e67e22;margin:4px 0}
+.tip{font-size:12px;color:#888;line-height:1.7;margin-top:14px}
+.err{font-size:16px;line-height:1.9;padding:28px 8px;color:#444}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head"><h1>青州博物馆 · 入场凭证</h1><p>官方实时动态码 · 一人一码</p></div>
+  <div class="card" id="box"><div class="err">正在加载您的专属凭证…</div></div>
+</div>
+<script>
+(function(){
+  var API = 'https://ticket-monitor-qdrfantjot.cn-hangzhou.fcapp.run';
+  var params = new URLSearchParams(location.search);
+  var token = params.get('t') || '';
+  if (!token && location.hash) {
+    var h = location.hash.replace(/^#/, '');
+    if (h.indexOf('t=') === 0) token = h.slice(2); else token = h;
+  }
+  try { token = decodeURIComponent(token); } catch(e) {}
+  var box = document.getElementById('box');
+  var lastFetch = 0, fetching = false, remain = -1, data = null, syncErr = '';
+
+  function pad(n){ return n < 10 ? '0' + n : '' + n; }
+  function fmt(sec){ if (sec < 0) sec = 0; return pad(Math.floor(sec/60)) + ':' + pad(sec%60); }
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+
+  function render(){
+    if (!data || !data.ok) return;
+    var okUse = data.states === 1 && !!data.voucherImg && remain > 0;
+    var html = '<div class="' + (data.states === 1 ? 'tag' : 'tag bad') + '">' + esc(data.statusText || '') + '</div>';
+    html += '<div class="info"><div>参观人：<b>' + esc(data.name) + '</b></div><div>证件号：' + esc(data.idCard) + '</div><div>日期：' + esc(data.date) + '</div><div>时段：<b>' + esc(data.sessionTime) + '</b></div></div>';
+    if (data.states !== 1) {
+      html += '<div class="err">当前凭证状态为「' + esc(data.statusText) + '」<br>已不可用于入场核验</div>';
+    } else if (okUse) {
+      html += '<div class="qrbox"><img src="' + data.voucherImg + '" alt="入场码"></div>';
+      html += '<div class="cd">' + fmt(remain) + ' <small>后自动刷新</small></div>';
+      if (remain <= 3) html += '<div class="warn">即将换码，请稍候 1 秒再扫…</div>';
+      else if (syncErr) html += '<div style="font-size:12px;color:#888">正在同步最新凭证…</div>';
+    } else {
+      html += '<div class="qrbox"><div class="mask">正在刷新新码…</div></div><div class="cd">刷新中…</div>';
+    }
+    html += '<div class="tip">本页为官方实时动态码，与「约青博」小程序同源同步<br>请勿截图使用（截图会失效），入馆请携带本人有效证件</div>';
+    box.innerHTML = html;
+  }
+
+  function scheduleRetry(ms){ setTimeout(function(){ fetchData(true); }, ms); }
+
+  function fetchData(force){
+    if (!token) { box.innerHTML = '<div class="err">链接缺少凭证参数，请联系发链接的人重新发给您</div>'; return; }
+    var now = Date.now();
+    if (fetching || (!force && now - lastFetch < 3000)) return;
+    fetching = true; lastFetch = now;
+    fetch(API + '/v/' + encodeURIComponent(token) + '?json=1&_=' + now, { cache: 'no-store' })
+      .then(function(r){ return r.json(); })
+      .then(function(j){
+        fetching = false;
+        if (!j.ok) {
+          if (j.retryable) {
+            syncErr = j.msg || '正在同步';
+            if (!data) box.innerHTML = '<div class="err">⏳ ' + esc(syncErr) + '<br><small style="color:#888">页面会自动刷新，请稍候…</small></div>';
+            else render();
+            scheduleRetry(6000);
+          } else {
+            data = null; remain = -1;
+            box.innerHTML = '<div class="err">' + esc(j.msg || '链接无法打开') + '</div>';
+          }
+          return;
+        }
+        data = j; remain = Number(j.remainSec || 0); syncErr = '';
+        render();
+      })
+      .catch(function(){
+        fetching = false;
+        if (data) { syncErr = 'net'; render(); }
+        else box.innerHTML = '<div class="err">网络连接不稳定，正在自动重试…</div>';
+        scheduleRetry(5000);
+      });
+  }
+
+  setInterval(function(){
+    if (remain > 0) remain -= 1;
+    if (data && data.ok) {
+      if (data.states === 1 && remain <= 2) fetchData(true);
+      else render();
+    }
+  }, 1000);
+  setInterval(function(){ if (Date.now() - lastFetch > 25000) fetchData(true); }, 3000);
+  document.addEventListener('visibilitychange', function(){ if (!document.hidden) fetchData(true); });
+  fetchData(true);
+})();
+</script>
+</body>
+</html>
